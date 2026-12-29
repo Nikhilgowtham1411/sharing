@@ -1,42 +1,23 @@
 # LinkShare
 
-A wireless file manager for moving files directly between Windows PCs and Android devices.
+LinkShare is being built as a real Windows + Android local-network file transfer application.
 
-## Current milestone
+## Implemented in this commit
+- Windows desktop shell using Tauri 2.
+- Reads the actual Windows user's home directory through the Rust backend.
+- Lists real folders and files; double-click folders to browse.
+- No fabricated phone, sample files, fake pairing, or simulated transfer speeds.
 
-This repository starts with the responsive desktop UI foundation:
-- Dual-pane PC and Android file browsing concept
-- Drag-and-drop interaction prototype
-- Transfer queue interface
-- QR / pairing-code dialog UI
-- Responsive dark purple and pink visual system
+## Build the Windows app
+Requirements: Node.js 20+, Rust stable, and Tauri 2 Windows build prerequisites.
 
-**Important:** this first milestone is a frontend prototype. Device discovery, secure pairing, filesystem browsing, and real P2P transfer are not implemented yet. The sample files and transfer progress are demonstration data, not real device contents or measured transfer speeds.
-
-## Run locally
-
-Requirements: Node.js 20+
-
-```bash
+```powershell
 npm install
-npm run dev
+npm run tauri dev
+npm run tauri build
 ```
 
-Open the local URL printed by Vite.
+Installer output: `src-tauri/target/release/bundle/`.
 
-## Planned architecture
-
-- Windows desktop shell: Tauri
-- Android client: Kotlin
-- Pairing: QR code with short-lived authenticated session token
-- Transport: direct LAN connection, with resumable chunked transfers
-- Discovery: local network discovery with explicit user approval
-
-## Performance principles
-
-- No cloud relay for same-network transfers
-- Stream files instead of loading whole files into memory
-- Bounded parallel chunks, tuned to device and network
-- Verify completed transfers with hashes
-- Resume interrupted transfers safely
-- Report measured throughput, never simulated speed
+## Not implemented yet
+Android storage browsing, QR pairing, authenticated LAN transport, bidirectional streaming, resumable transfers, and measured throughput. These must be implemented and tested before LinkShare can be called a working cross-device transfer product.
