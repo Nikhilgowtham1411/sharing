@@ -1,23 +1,18 @@
 # LinkShare
 
-LinkShare is being built as a real Windows + Android local-network file transfer application.
+Fast file and text sharing over your own Wi-Fi or phone hotspot. No internet, account or cable.
+The Android app runs a small server; the PC or other phone only needs a browser.
 
-## Implemented in this commit
-- Windows desktop shell using Tauri 2.
-- Reads the actual Windows user's home directory through the Rust backend.
-- Lists real folders and files; double-click folders to browse.
-- No fabricated phone, sample files, fake pairing, or simulated transfer speeds.
+## Use
+1. Install `LinkShare.apk` from Releases and open it.
+2. On the other device (same Wi-Fi), open the address shown and enter the 4-digit code, or scan the QR.
+3. Drop files on the page to send them to the phone. They are saved in `Download/LinkShare`.
+4. To send from the phone, tap **Add files to send**, or use **Share → LinkShare** in Gallery or Files.
 
-## Build the Windows app
-Requirements: Node.js 20+, Rust stable, and Tauri 2 Windows build prerequisites.
+Transfers are plain HTTP, so use it only on a network you trust. Stop sharing when done.
 
-```powershell
-npm install
-npm run tauri dev
-npm run tauri build
-```
+## Build
+GitHub Actions builds the APK (`.github/workflows/android.yml`).
 
-Installer output: `src-tauri/target/release/bundle/`.
-
-## Not implemented yet
-Android storage browsing, QR pairing, authenticated LAN transport, bidirectional streaming, resumable transfers, and measured throughput. These must be implemented and tested before LinkShare can be called a working cross-device transfer product.
+## Desktop shell
+`src/` and `src-tauri/` hold an earlier Windows file browser. It is not needed for sharing.
