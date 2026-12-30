@@ -112,18 +112,45 @@ public final class Node {
 
     /** Connects to the other device and asks it to connect back, so both show both file managers. */
     public void connect(String address, String theirCode) throws IOException {
-        address = address.trim().replaceFirst("^https?://", "").replaceAll("/.*$", "");
-        if (!address.contains(":")) address += ":8765";
-        RemoteSide next = new RemoteSide(address, theirCode.trim());
-        HttpURLConnection c = next.open("POST", "/peer/hello?port=" + port() + "&name=" + encode(name));
-        c.setRequestProperty("X-My-Code", code);
-        c.setDoOutput(true);
-        c.setFixedLengthStreamingMode(0);
-        c.getOutputStream().close();
-        try (InputStream in = RemoteSide.check(c)) { peerName = new String(readAll(in), StandardCharsets.UTF_8); }
+        address = target(address);
+        theirCode = theirCode.trim();
+        if (!theirCode.matches("\\d{6}")) throw new IOException("Type the 6-digit code shown on the other device");
+        RemoteSide next = new RemoteSide(address, theirCode);
+        try {
+            HttpURLConnection c = next.open("POST", "/peer/hello?port=" + port() + "&name=" + encode(name));
+            c.setRequestProperty("X-My-Code", code);
+            c.setDoOutput(true);
+            c.setFixedLengthStreamingMode(0);
+            c.getOutputStream().close();
+            try (InputStream in = RemoteSide.check(c)) { peerName = new String(readAll(in), StandardCharsets.UTF_8); }
+        } catch (ConnectException | NoRouteToHostException | SocketTimeoutException | UnknownHostException unreachable) {
+            throw new IOException("Cannot reach " + address + ". Use the same Wi-Fi, keep LinkShare open there, "
+                + "and allow it in Windows Firewall.");
+        }
         peer = next;
         connected = true;
         save();
+    }
+
+    /** Turns what was typed into host:port, forgiving "192.168.1.5.8765" and "192.168.1.5 8765". */
+    private String target(String typed) throws IOException {
+        String address = typed.trim().replaceFirst("^https?://", "").replaceAll("/.*$", "");
+        if (address.isEmpty()) {
+            List<String> nearby = new ArrayList<>();
+            long old = System.currentTimeMillis() - 8000;
+            found.forEach((key, value) -> { if (Long.parseLong(value[1]) >= old) nearby.add(key); });
+            if (nearby.size() != 1) throw new IOException("Tap the other device in the list, or type its address");
+            address = nearby.get(0);
+        }
+        address = address.replaceFirst("^(\\d+\\.\\d+\\.\\d+\\.\\d+)[\\s.,;]+(\\d+)$", "$1:$2").replace(',', '.');
+        if (!address.contains(":")) address += ":8765";
+        if (!address.matches("[A-Za-z0-9.-]+:\\d{1,5}")) throw new IOException("Address should look like 192.168.1.5:8765");
+        String host = address.substring(0, address.indexOf(':'));
+        int port = Integer.parseInt(address.substring(address.indexOf(':') + 1));
+        if (port == port() && (host.startsWith("127.") || host.equals("localhost") || addresses().contains(host))) {
+            throw new IOException("That is this device's own address. Enter the other device's address.");
+        }
+        return address;
     }
 
     private void keepConnected() {

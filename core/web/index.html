@@ -226,7 +226,7 @@ async function poll() {
     panes.remote.title.textContent = state.peer ? state.peer.name || 'Other device' : 'Other device';
     $('found').replaceChildren(...state.found.map(f => {
       const b = el('button', 'alt', f.name + '  (' + f.address + ')'); b.style.margin = '0 6px 6px 0';
-      b.onclick = () => { $('addr').value = f.address; $('code').focus(); };
+      b.onclick = () => { $('addr').value = f.address; if ($('code').value.length === 6) $('go').click(); else $('code').focus(); };
       return b;
     }));
     show();

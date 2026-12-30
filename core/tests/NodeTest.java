@@ -34,7 +34,15 @@ public class NodeTest {
         }
 
         fails(() -> pc.connect("127.0.0.1:" + phone.port(), "000000x"), "wrong code rejected");
-        pc.connect("127.0.0.1:" + phone.port(), phone.code);
+        for (String bad : new String[] {"", ":8765", "abc def:x", "127.0.0.1:" + pc.port()}) {
+            try {
+                pc.connect(bad, phone.code);
+                throw new AssertionError("accepted " + bad);
+            } catch (IOException expected) {
+                System.out.println("ok \"" + bad + "\" -> " + expected.getMessage());
+            }
+        }
+        pc.connect("127.0.0.1." + phone.port(), phone.code); // dot typed instead of colon
         check(phone.connectedSide() != null, "other device connects back by itself");
 
         long start = System.nanoTime();
@@ -54,6 +62,8 @@ public class NodeTest {
         check(Files.exists(base.resolve("pc/note.txt")) && Files.exists(base.resolve("pc/note (1).txt")), "nothing is overwritten");
 
         Side remote = pc.connectedSide();
+        Files.createDirectories(base.resolve("phone/.linkshare"));
+        fails(() -> remote.list(base.resolve("phone/.linkshare").toString()), "app settings folder is private");
         fails(() -> remote.list(base.toString()), "cannot list outside shared folders");
         fails(() -> remote.read(base.resolve("phone/../pc.properties").toString()), "cannot read with ..");
         fails(() -> remote.write(base.toString(), "x", new ByteArrayInputStream(new byte[1]), 1), "cannot write outside");

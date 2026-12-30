@@ -18,6 +18,8 @@ public final class Main {
         Path home = Paths.get(System.getProperty("user.home"));
         Path data = home.resolve(".linkshare");
         Files.createDirectories(data);
+        // Earlier versions let Edge sign in and sync into this folder; remove that profile.
+        delete(data.resolve("window").toFile());
         Path urlFile = data.resolve("url");
         lock = FileChannel.open(data.resolve("lock"), StandardOpenOption.CREATE, StandardOpenOption.WRITE).tryLock();
         if (lock == null) { // already running: just show its window
@@ -60,6 +62,13 @@ public final class Main {
         Thread.currentThread().join();
     }
 
+    private static void delete(File file) {
+        if (Files.isSymbolicLink(file.toPath())) return;
+        File[] children = file.listFiles();
+        if (children != null) for (File child : children) delete(child);
+        file.delete();
+    }
+
     private static Process window(String url, Path data) throws Exception {
         for (String env : new String[] {"ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA"}) {
             String base = System.getenv(env);
@@ -67,7 +76,8 @@ public final class Main {
             for (String exe : new String[] {"Microsoft\\Edge\\Application\\msedge.exe", "Google\\Chrome\\Application\\chrome.exe"}) {
                 File browser = new File(base, exe);
                 if (!browser.isFile()) continue;
-                return new ProcessBuilder(browser.getPath(), "--app=" + url, "--user-data-dir=" + data.resolve("window"),
+                return new ProcessBuilder(browser.getPath(), "--app=" + url, "--user-data-dir=" + data.resolve("app-window"),
+                    "--disable-sync", "--disable-features=msImplicitSignin",
                     "--no-first-run", "--no-default-browser-check", "--disable-background-mode", "--window-size=1100,750").start();
             }
         }

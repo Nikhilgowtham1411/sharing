@@ -17,6 +17,9 @@ public final class LocalSide implements Side {
 
     private File inside(String path) throws IOException {
         File file = new File(path).getCanonicalFile();
+        for (java.nio.file.Path part : file.toPath()) { // the app's own settings and window profile
+            if (part.toString().equalsIgnoreCase(".linkshare")) throw new IOException("Folder is not shared");
+        }
         for (File root : roots.values()) {
             if (file.toPath().startsWith(root.getCanonicalFile().toPath())) return file;
         }
