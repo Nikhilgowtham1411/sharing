@@ -1,0 +1,262 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>LinkShare</title>
+<style>
+*{box-sizing:border-box}html,body{height:100%;margin:0}
+body{background:#0b0913;color:#f5f2fb;font:14px Segoe UI,Roboto,Arial,sans-serif;display:flex;flex-direction:column;overflow:hidden;user-select:none}
+button{background:#8d4cff;color:#fff;border:0;border-radius:8px;padding:8px 12px;font:inherit;cursor:pointer}button.alt{background:#251f38}button:disabled{opacity:.35}
+input{background:#0b0913;color:#fff;border:1px solid #382e4d;border-radius:8px;padding:8px;font:inherit;min-width:0;user-select:text}
+.bar{display:flex;gap:8px;align-items:center;padding:8px 10px;flex-wrap:wrap}.grow{flex:1;min-width:0}
+small{color:#9d93ac}.hide{display:none!important}
+#connect{margin:auto;width:min(440px,94%);background:#171322;border:1px solid #302744;border-radius:14px;padding:18px;overflow:auto}
+#connect .bar{padding:6px 0}.big{font-size:26px;letter-spacing:3px}
+#main{flex:1;display:flex;flex-direction:column;min-height:0}
+#panes{flex:1;display:flex;min-height:0;gap:8px;padding:0 8px}
+.pane{flex:1;display:flex;flex-direction:column;min-width:0;min-height:0;border:1px solid #302744;border-radius:12px;background:#110e1c}
+.pane.over{border-color:#8d4cff;background:#1b1430}.pane h2{margin:0;font-size:13px}
+.path{font-size:11px;color:#9d93ac;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:0 10px 6px;border-bottom:1px solid #241f36}
+.list{flex:1;overflow:auto}.row{display:flex;gap:9px;align-items:center;padding:9px 10px;border-bottom:1px solid #1e192c;cursor:pointer}
+.row.sel{background:#2d2148}.row.over{outline:2px solid #8d4cff;outline-offset:-2px}.row input{width:18px;height:18px;flex:none}
+.row .n{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#jobs{max-height:88px;overflow:auto;padding:0 10px}.job{display:flex;gap:8px;align-items:center;font-size:12px;padding:2px 0}progress{width:110px;flex:none}
+#ghost{position:fixed;pointer-events:none;background:#8d4cff;padding:7px 12px;border-radius:9px;z-index:9;max-width:220px}
+#msg{color:#ff9b9b;padding:0 10px;min-height:0}
+@media(max-width:700px){#panes{flex-direction:column}.bar{padding:6px 8px}button{padding:7px 10px}}
+</style></head><body>
+<div class="bar"><b>LinkShare</b><span class="grow"><small id="status"></small></span>
+<button class="alt" id="change">Connect</button><button class="alt hide" id="quit">Quit</button></div>
+<div id="msg"></div>
+<div id="connect">
+<p><small>This device: <b id="myName"></b><br>Address: <b id="myAddr"></b></small></p>
+<small>Code of this device</small><div class="big" id="myCode"></div>
+<p>Open LinkShare on the other device (same Wi-Fi or hotspot), pick it here and type <b>its</b> code.</p>
+<div id="found"></div>
+<div class="bar"><input id="addr" class="grow" placeholder="Address, e.g. 192.168.1.5"></div>
+<div class="bar"><input id="code" class="grow" inputmode="numeric" maxlength="6" placeholder="6-digit code"><button id="go">Connect</button></div>
+<div class="bar hide" id="backBar"><button class="alt" id="back">Back to files</button><button class="alt" id="forget">Disconnect</button></div>
+</div>
+<div id="main" class="hide">
+<div id="panes"></div>
+<div id="jobs"></div>
+<div class="bar"><input id="text" class="grow" placeholder="Send text or a link"><button class="alt" id="sendText">Send</button><button class="alt" id="cancel">Stop transfers</button></div>
+<div class="bar hide" id="gotBar"><small>Received:</small><input id="got" class="grow" readonly><button class="alt" id="copy">Copy</button></div>
+</div>
+<input type="file" id="pick" multiple class="hide">
+<script>
+const $ = id => document.getElementById(id);
+const token = new URLSearchParams(location.search).get('t') || '';
+const size = n => n < 1024 ? n + ' B' : n < 1048576 ? (n/1024).toFixed(1) + ' KB' : n < 1073741824 ? (n/1048576).toFixed(1) + ' MB' : (n/1073741824).toFixed(2) + ' GB';
+function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; }
+async function api(path, body) {
+  const r = await fetch('/ui/' + path, {method: body === undefined ? 'GET' : 'POST', headers: {'X-Token': token}, body});
+  if (!r.ok) throw new Error(await r.text());
+  return (r.headers.get('content-type') || '').includes('json') ? r.json() : r.text();
+}
+function say(text) { $('msg').textContent = text; clearTimeout(say.t); say.t = setTimeout(() => $('msg').textContent = '', 6000); }
+const run = promise => promise.catch(e => say(e.message));
+
+const panes = {};
+for (const side of ['local', 'remote']) {
+  const p = panes[side] = {side, path: '', parent: null, entries: [], selected: new Set(), request: 0};
+  p.box = el('div', 'pane'); p.box.dataset.side = side;
+  const head = el('div', 'bar');
+  p.up = el('button', 'alt', '↑'); p.title = el('h2', 'grow');
+  const fresh = el('button', 'alt', '⟳'), folder = el('button', 'alt', '+ Folder'), add = el('button', 'alt', '+ Files');
+  p.send = el('button', '', side === 'local' ? 'Send' : 'Get');
+  head.append(p.up, p.title, fresh, folder, add, p.send);
+  p.where = el('div', 'path'); p.list = el('div', 'list');
+  p.box.append(head, p.where, p.list); $('panes').append(p.box);
+  p.up.onclick = () => open(p, p.parent);
+  fresh.onclick = () => open(p, p.path);
+  folder.onclick = () => {
+    const name = prompt('New folder name');
+    if (name) run(api('mkdir', new URLSearchParams({side, dir: p.path, name})).then(() => open(p, p.path)));
+  };
+  add.onclick = () => { $('pick').onchange = e => { drop(p, p.path, [...e.target.files]); e.target.value = ''; }; $('pick').click(); };
+  p.send.onclick = () => transfer(p, [...p.selected], other(p).path);
+}
+const other = p => panes[p.side === 'local' ? 'remote' : 'local'];
+
+async function open(p, path) {
+  const request = ++p.request;
+  try {
+    const data = await api('list?' + new URLSearchParams({side: p.side, path}));
+    if (request !== p.request) return;
+    if (data.path !== p.path) p.selected.clear();
+    Object.assign(p, {path: data.path, parent: data.parent, entries: data.entries});
+    const here = new Set(data.entries.map(e => e.path));
+    p.selected.forEach(x => { if (!here.has(x)) p.selected.delete(x); });
+    draw(p);
+  } catch (e) { say(e.message); }
+}
+
+function draw(p) {
+  if (drag) { p.stale = true; return; } // replacing a row mid-touch would cancel the drag
+  const scroll = p.list.scrollTop;
+  p.up.disabled = p.parent === null;
+  p.where.textContent = p.path || 'Storage';
+  p.list.replaceChildren(...p.entries.map(e => {
+    const row = el('div', 'row' + (p.selected.has(e.path) ? ' sel' : ''));
+    row.dataset.path = e.path; if (e.dir) row.dataset.dir = '1';
+    const box = el('input'); box.type = 'checkbox'; box.checked = p.selected.has(e.path);
+    if (!p.path) box.style.visibility = 'hidden';
+    box.onchange = () => toggle(p, e.path, row);
+    row.append(box, el('span', '', e.dir ? '📁' : '📄'), el('span', 'n', e.name), el('small', '', e.dir ? '' : size(e.size)));
+    row.onclick = ev => { if (ev.target !== box && !suppress) { if (e.dir) open(p, e.path); else toggle(p, e.path, row); } };
+    row.onpointerdown = ev => { if (ev.target !== box && p.path && ev.button === 0) press(ev, p, e); };
+    return row;
+  }));
+  if (!p.entries.length) p.list.append(el('div', 'row', 'Empty folder'));
+  p.list.scrollTop = scroll;
+  buttons();
+}
+function toggle(p, path, row) {
+  p.selected.has(path) ? p.selected.delete(path) : p.selected.add(path);
+  row.classList.toggle('sel', p.selected.has(path)); row.firstChild.checked = p.selected.has(path);
+  buttons();
+}
+function buttons() {
+  for (const p of Object.values(panes)) {
+    p.send.disabled = !p.selected.size;
+    p.send.textContent = (p.side === 'local' ? 'Send' : 'Get') + (p.selected.size ? ' (' + p.selected.size + ')' : '');
+  }
+}
+
+function transfer(from, paths, dest) {
+  if (!paths.length) return;
+  const body = new URLSearchParams({from: from.side, dest});
+  paths.forEach(x => body.append('p', x));
+  from.selected.clear(); draw(from);
+  run(api('transfer', body).then(poll));
+}
+
+// Drag between panes. A mouse drags at once; a finger needs a long press so that scrolling still works.
+let drag = null, suppress = false;
+function press(ev, p, entry) {
+  const touch = ev.pointerType !== 'mouse';
+  const d = drag = {p, entry, x: ev.clientX, y: ev.clientY, active: false, touch};
+  if (touch) d.timer = setTimeout(() => start(d), 400);
+}
+function start(d) {
+  if (drag !== d) return;
+  d.active = true;
+  d.paths = d.p.selected.has(d.entry.path) ? [...d.p.selected] : [d.entry.path];
+  d.ghost = el('div', '', d.paths.length > 1 ? d.paths.length + ' items' : d.entry.name); d.ghost.id = 'ghost';
+  document.body.append(d.ghost); place(d.x, d.y);
+  if (navigator.vibrate) navigator.vibrate(30);
+}
+function place(x, y) { drag.ghost.style.left = x + 10 + 'px'; drag.ghost.style.top = y - 20 + 'px'; }
+function targetAt(x, y) {
+  const hit = document.elementFromPoint(x, y), box = hit && hit.closest('.pane');
+  if (!box) return null;
+  const p = panes[box.dataset.side], row = hit.closest('.row');
+  const folder = row && row.dataset.dir ? row : null;
+  return {p, dest: folder ? folder.dataset.path : p.path, node: folder || box};
+}
+function mark(t) { document.querySelectorAll('.over').forEach(x => x.classList.remove('over')); if (t) t.node.classList.add('over'); }
+addEventListener('pointermove', ev => {
+  if (!drag) return;
+  const far = Math.hypot(ev.clientX - drag.x, ev.clientY - drag.y) > 8;
+  if (!drag.active) {
+    if (far && drag.touch) { clearTimeout(drag.timer); drag = null; } else if (far) start(drag);
+    return;
+  }
+  place(ev.clientX, ev.clientY); mark(targetAt(ev.clientX, ev.clientY));
+});
+function endDrag(ev) {
+  if (!drag) return;
+  const d = drag; drag = null; clearTimeout(d.timer);
+  setTimeout(() => Object.values(panes).forEach(p => { if (p.stale && !drag) { p.stale = false; draw(p); } }), 60);
+  if (!d.active) return;
+  d.ghost.remove(); mark(null);
+  suppress = true; setTimeout(() => suppress = false, 50);
+  const t = ev.type === 'pointerup' && targetAt(ev.clientX, ev.clientY);
+  if (t && t.p !== d.p) transfer(d.p, d.paths, t.dest);
+}
+addEventListener('pointerup', endDrag); addEventListener('pointercancel', endDrag);
+addEventListener('touchmove', ev => { if (drag && drag.active) ev.preventDefault(); }, {passive: false});
+addEventListener('contextmenu', ev => ev.preventDefault());
+
+// Files dragged in from Windows Explorer, or chosen with "+ Files".
+let uploads = Promise.resolve();
+function drop(p, dest, files) {
+  for (const file of files) {
+    const row = el('div', 'job'), bar = el('progress'), info = el('small', '', 'Waiting');
+    bar.max = 1; bar.value = 0; row.append(el('span', 'grow', file.name), bar, info); $('jobs').before(row);
+    uploads = uploads.then(() => new Promise(done => {
+      const x = new XMLHttpRequest();
+      x.open('POST', '/ui/drop?' + new URLSearchParams({side: p.side, dest, name: file.name}));
+      x.setRequestHeader('X-Token', token);
+      x.upload.onprogress = e => { bar.value = e.loaded / e.total; info.textContent = 'Sending'; };
+      const finish = () => {
+        if (x.status !== 200) say('Could not copy ' + file.name + ' ' + x.responseText);
+        row.remove(); open(p, p.path); done();
+      };
+      x.onload = finish; x.onerror = finish; x.send(file);
+    }));
+  }
+}
+addEventListener('dragover', ev => { ev.preventDefault(); mark(targetAt(ev.clientX, ev.clientY)); });
+addEventListener('dragleave', ev => { if (!ev.relatedTarget) mark(null); });
+addEventListener('drop', ev => {
+  ev.preventDefault(); mark(null);
+  const t = targetAt(ev.clientX, ev.clientY), files = [...ev.dataTransfer.files];
+  if (t && files.length) drop(t.p, t.dest, files);
+});
+
+let state, wantConnect = false, wasConnected = false, finished = 0;
+function show() {
+  const connected = state.peer && state.peer.connected;
+  const connecting = wantConnect || !state.peer;
+  $('connect').classList.toggle('hide', !connecting);
+  $('main').classList.toggle('hide', connecting);
+  $('change').classList.toggle('hide', connecting);
+  $('backBar').classList.toggle('hide', !state.peer);
+}
+async function poll() {
+  clearTimeout(poll.t);
+  try {
+    state = await api('state');
+    $('myName').textContent = state.name; $('myCode').textContent = state.code;
+    $('myAddr').textContent = state.addresses.join('  or  ') || 'not on Wi-Fi';
+    $('quit').classList.toggle('hide', !state.canQuit);
+    const connected = !!(state.peer && state.peer.connected);
+    $('status').textContent = !state.peer ? 'Not connected' : (connected ? 'Connected to ' : 'Waiting for ') + (state.peer.name || state.peer.address);
+    panes.local.title.textContent = state.name;
+    panes.remote.title.textContent = state.peer ? state.peer.name || 'Other device' : 'Other device';
+    $('found').replaceChildren(...state.found.map(f => {
+      const b = el('button', 'alt', f.name + '  (' + f.address + ')'); b.style.margin = '0 6px 6px 0';
+      b.onclick = () => { $('addr').value = f.address; $('code').focus(); };
+      return b;
+    }));
+    show();
+    if (connected && !wasConnected) { open(panes.local, panes.local.path); open(panes.remote, ''); }
+    wasConnected = connected;
+    $('jobs').replaceChildren(...state.jobs.slice(0, 6).map(j => {
+      const row = el('div', 'job'), bar = el('progress'); bar.max = 1;
+      bar.value = j.status === 'Done' ? 1 : j.total ? j.done / j.total : 0;
+      row.append(el('span', 'grow', j.name), bar, el('small', '', j.status === 'Sending' ? size(j.done) + ' / ' + size(j.total) : j.status));
+      return row;
+    }));
+    const done = state.jobs.filter(j => !['Waiting', 'Counting', 'Sending'].includes(j.status)).length;
+    if (done !== finished) { finished = done; if (connected) { open(panes.local, panes.local.path); open(panes.remote, panes.remote.path); } }
+    $('gotBar').classList.toggle('hide', !state.text);
+    if ($('got').value !== state.text) $('got').value = state.text;
+  } catch (e) { $('status').textContent = 'LinkShare is not running'; }
+  poll.t = setTimeout(poll, 700);
+}
+
+$('go').onclick = () => {
+  say('Connecting…');
+  run(api('connect', new URLSearchParams({address: $('addr').value, code: $('code').value})).then(() => { say(''); wantConnect = false; poll(); }));
+};
+$('change').onclick = () => { wantConnect = true; show(); };
+$('back').onclick = () => { wantConnect = false; show(); };
+$('forget').onclick = () => run(api('disconnect', '').then(() => { wantConnect = false; poll(); }));
+$('cancel').onclick = () => run(api('cancel', ''));
+$('sendText').onclick = () => { if ($('text').value) run(api('text', new URLSearchParams({text: $('text').value})).then(() => $('text').value = '')); };
+$('copy').onclick = () => { $('got').select(); document.execCommand('copy'); };
+$('quit').onclick = () => run(api('quit', '').then(() => { window.close(); document.body.textContent = 'LinkShare closed. You can close this window.'; }));
+open(panes.local, '');
+poll();
+</script></body></html>

@@ -1,4 +1,4 @@
-name: Android APK
+name: Build apps
 on:
   push:
     branches: [main, claude/fast-share]
@@ -14,11 +14,6 @@ jobs:
         with: { distribution: temurin, java-version: '17' }
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: '8.9' }
-      - name: Server tests
-        run: |
-          mkdir -p /tmp/t
-          javac -encoding utf8 -d /tmp/t android/app/src/main/java/com/nikhilgowtham/linkshare/ShareServer.java android/tests/ShareServerTest.java
-          java -Dfile.encoding=UTF-8 -cp /tmp/t ShareServerTest
       # Reuse one debug key so a newer APK installs over the old one.
       - uses: actions/cache@v4
         with:
@@ -27,8 +22,37 @@ jobs:
       - run: gradle -p android assembleDebug
       - run: cp android/app/build/outputs/apk/debug/app-debug.apk LinkShare.apk
       - uses: actions/upload-artifact@v4
-        with: { name: LinkShare-apk, path: LinkShare.apk }
-      - name: Publish release
-        env:
+        with: { name: apk, path: LinkShare.apk }
+  windows:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - name: Build and test
+        shell: bash
+        run: |
+          mkdir -p out/classes out/tests out/input
+          javac -encoding utf8 -d out/classes core/java/com/nikhilgowtham/linkshare/*.java desktop/Main.java
+          javac -encoding utf8 -cp out/classes -d out/tests core/tests/NodeTest.java
+          java -Dfile.encoding=UTF-8 -cp "out/classes;out/tests" NodeTest
+          cp core/web/index.html out/classes/
+          jar --create --file out/input/linkshare.jar --main-class Main -C out/classes .
+      - name: Make installer
+        shell: bash
+        run: |
+          jpackage --type exe --name LinkShare --app-version "0.3.${{ github.run_number }}" \
+            --input out/input --main-jar linkshare.jar --dest dist \
+            --win-per-user-install --win-menu --win-shortcut --win-upgrade-uuid 6f0b7c1e-9d0a-4a53-9a34-5b1a2f7d8c11
+          mv dist/LinkShare-*.exe LinkShare-Setup.exe
+      - uses: actions/upload-artifact@v4
+        with: { name: windows, path: LinkShare-Setup.exe }
+  release:
+    needs: [apk, windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { merge-multiple: true }
+      - env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "v0.2.${{ github.run_number }}" LinkShare.apk --title "LinkShare 0.2.${{ github.run_number }}" --notes "Install LinkShare.apk on the phone." --target "${{ github.sha }}" --latest
+        run: gh release create "v0.3.${{ github.run_number }}" LinkShare.apk LinkShare-Setup.exe --repo "$GITHUB_REPOSITORY" --title "LinkShare 0.3.${{ github.run_number }}" --notes "PC - LinkShare-Setup.exe, phone - LinkShare.apk" --target "$GITHUB_SHA" --latest
